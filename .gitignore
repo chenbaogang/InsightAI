@@ -7,3 +7,6 @@ backend/data/
 web/node_modules/
 web/dist/
 .DS_Store
+
+# IDE
+.idea/
