@@ -36,7 +36,7 @@ if __name__ == "__main__":
             else:
                 names = [n.strip() for n in args.sync.split(",") if n.strip()]
                 meta_sync.sync(names=names)
-            print("[next] 需人工增强: 表/列中文别名、枚举字典(enum_dict)、dept_column 标注；然后设置 DATASOURCE_URL 指向 StarRocks")
+            print("[next] 需人工增强: 表/列中文别名、枚举字典(enum_dict)、数据范围 access_scope（row/global/admin_only，默认 unset 会被普通用户请求拦截）；然后设置 DATASOURCE_URL 指向 StarRocks")
         else:
             ap.print_help()
     except RuntimeError as e:

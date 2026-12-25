@@ -8,7 +8,7 @@ services:
   web:
     build: ./web
     depends_on: [backend]
-    ports: ["8080:80"]
+    ports: ["8090:80"]
 
   platform-pg:
     image: postgres:16-alpine
@@ -16,7 +16,7 @@ services:
       POSTGRES_USER: insight
       POSTGRES_PASSWORD: insight
       POSTGRES_DB: insight
-    ports: ["5432:5432"]
+    ports: ["5433:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
 
   redis:

@@ -260,8 +260,8 @@ function exportCsv(m: Msg) {
   URL.revokeObjectURL(a.href)
 }
 
-/* ---------- 语义层管理面板（码表 / 敏感列 / 行级权限列）---------- */
-interface TableInfo { name: string; comment: string; domain: string; dept_column: string | null; n_cols: number; n_enum: number; n_sensitive: number }
+/* ---------- 语义层管理面板（码表 / 敏感列 / 数据范围）---------- */
+interface TableInfo { name: string; comment: string; domain: string; dept_column: string | null; access_scope: string; n_cols: number; n_enum: number; n_sensitive: number }
 interface ColInfo { name: string; data_type: string; comment: string; enum_dict: Record<string, string>; is_sensitive: boolean; code_dict: string | null; effective_enum: Record<string, string> }
 interface CodeDictOpt { code: string; name: string; entries: Record<string, string> }
 
@@ -269,19 +269,29 @@ const view = ref<'chat' | 'meta' | 'rbac' | 'codedict' | 'metric'>('chat')
 const tables = ref<TableInfo[]>([])
 const curTable = ref('')
 const tableFilter = ref('')
+const onlyUnset = ref(false)
 const filteredTables = computed(() => {
   const q = tableFilter.value.trim().toLowerCase()
-  const list = q
+  let list = q
     ? tables.value.filter((t) => t.name.toLowerCase().includes(q) || (t.comment || '').toLowerCase().includes(q))
     : tables.value
+  if (onlyUnset.value) list = list.filter((t) => (t.access_scope || 'unset') === 'unset')
   if (curTable.value && !list.some((t) => t.name === curTable.value)) {
     const cur = tables.value.find((t) => t.name === curTable.value)
     if (cur) return [cur, ...list]
   }
   return list
 })
+const unsetCount = computed(() => tables.value.filter((t) => (t.access_scope || 'unset') === 'unset').length)
+const SCOPE_LABELS: Record<string, string> = {
+  row: '按部门列裁剪',
+  global: '公共可读（不裁剪）',
+  admin_only: '仅管理员',
+  unset: '未配置（普通用户不可查询）',
+}
 const cols = ref<ColInfo[]>([])
 const deptCol = ref('')
+const accessScope = ref('unset')
 const tableComment = ref('')
 const metaBusy = ref(false)
 const metaMsg = ref('')
@@ -328,6 +338,7 @@ function refreshCounts() {
   t.n_enum = cols.value.filter((c) => Object.keys(c.effective_enum || {}).length).length
   t.n_sensitive = cols.value.filter((c) => c.is_sensitive).length
   t.dept_column = deptCol.value || null
+  t.access_scope = accessScope.value
 }
 
 function toggleView(target: 'meta' | 'rbac' | 'codedict' | 'metric') {
@@ -361,6 +372,7 @@ async function loadCols() {
   cols.value = await apiGet(`/api/meta/tables/${encodeURIComponent(curTable.value)}/columns`)
   const t = tables.value.find((t) => t.name === curTable.value)
   deptCol.value = t?.dept_column ?? ''
+  accessScope.value = t?.access_scope ?? 'unset'
   tableComment.value = t?.comment ?? ''
   refreshCounts()
   metaMsg.value = ''
@@ -406,10 +418,20 @@ async function toggleSensitive(c: ColInfo, v: boolean) {
 }
 
 async function saveTable() {
+  if (accessScope.value === 'row' && !deptCol.value) {
+    metaMsg.value = '数据范围为「按部门列裁剪」时必须先选择一个部门列'
+    return
+  }
   try {
-    await metaPut(`/api/meta/tables/${encodeURIComponent(curTable.value)}`, { dept_column: deptCol.value })
+    await metaPut(`/api/meta/tables/${encodeURIComponent(curTable.value)}`, {
+      dept_column: deptCol.value,
+      access_scope: accessScope.value,
+    })
     refreshCounts()
-    metaMsg.value = deptCol.value ? `行级权限列已设为 ${deptCol.value}，下次查询即生效` : '已清除行级权限列'
+    const label = SCOPE_LABELS[accessScope.value] || accessScope.value
+    metaMsg.value = accessScope.value === 'row'
+      ? `数据范围已设为「${label}」（${deptCol.value}），下次查询即生效`
+      : `数据范围已设为「${label}」，下次查询即生效`
   } catch (e: any) {
     metaMsg.value = `表设置保存失败: ${e.message}`
   }
@@ -687,14 +709,23 @@ onMounted(async () => {
           <input v-model="tableFilter" class="tblfilter" placeholder="筛选表名/注释" />
           <select v-model="curTable" @change="loadCols(); refreshCounts()">
             <option v-for="t in filteredTables" :key="t.name" :value="t.name">
-              {{ t.name }}（{{ t.comment }}，{{ t.n_cols }}列，码表{{ t.n_enum }}/敏感{{ t.n_sensitive }}）
+              {{ (t.access_scope || 'unset') === 'unset' ? '【未配置】' : '' }}{{ t.name }}（{{ t.comment }}，{{ t.n_cols }}列，码表{{ t.n_enum }}/敏感{{ t.n_sensitive }}）
             </option>
           </select>
           <span v-if="tableFilter.trim()">{{ filteredTables.length }}/{{ tables.length }}</span>
         </label>
-        <label>行级权限列
+        <label><input type="checkbox" v-model="onlyUnset" /> 只看未配置（{{ unsetCount }}）</label>
+        <label>数据范围
+          <select v-model="accessScope">
+            <option value="row">按部门列裁剪</option>
+            <option value="global">公共可读（不裁剪）</option>
+            <option value="admin_only">仅管理员</option>
+            <option value="unset">未配置（拦截）</option>
+          </select>
+        </label>
+        <label v-if="accessScope === 'row'">部门列
           <select v-model="deptCol">
-            <option value="">（不过滤）</option>
+            <option value="">（未选择）</option>
             <option v-for="c in cols" :key="c.name" :value="c.name">{{ c.name }}（{{ c.comment }}）</option>
           </select>
         </label>
@@ -709,6 +740,7 @@ onMounted(async () => {
         </label>
         <button class="btn2" :disabled="metaBusy || syncBusy" @click="syncMeta">{{ syncBusy ? '同步中…' : '同步元数据' }}</button>
       </div>
+      <p class="hint">数据范围决定普通用户能查到哪些行：<b>按部门列裁剪</b> = 自动注入部门过滤（部门列取值须与部门单位码同码）；<b>公共可读</b> = 不裁剪，适用于维表/码表/全校汇总表；<b>仅管理员</b> = 普通用户提问会被护栏拦截；<b>未配置</b> = 同样拦截，新同步的表默认此状态。</p>
 
       <table class="metatable">
         <thead>

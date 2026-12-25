@@ -12,6 +12,8 @@ router = APIRouter(prefix="/api/meta", dependencies=[Depends(require_admin)])
 
 _IDENT_RE = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 
+ACCESS_SCOPES = ("row", "global", "admin_only", "unset")
+
 
 def _get_table(session, name: str) -> MetaTable:
     t = session.query(MetaTable).filter(MetaTable.name == name).first()
@@ -37,6 +39,7 @@ class ColumnUpdate(BaseModel):
 
 class TableUpdate(BaseModel):
     dept_column: str | None = None
+    access_scope: str | None = None
     comment: str | None = None
 
 
@@ -52,6 +55,7 @@ async def list_tables():
                 "comment": t.comment,
                 "domain": t.domain,
                 "dept_column": t.dept_column,
+                "access_scope": t.access_scope or "unset",
                 "n_cols": len(cols),
                 "n_enum": sum(1 for c in cols if effective_enum(c)),
                 "n_sensitive": sum(1 for c in cols if c.is_sensitive),
@@ -149,6 +153,16 @@ def update_table(name: str, body: TableUpdate):
             if col and not any(c.name == col for c in t.columns):
                 raise HTTPException(status_code=422, detail=f"列不存在，无法设为部门列: {col}")
             t.dept_column = col
+            # 只传部门列时视为按部门裁剪，避免出现"配了列但范围仍是 unset"的中间态
+            if col and "access_scope" not in body.model_fields_set:
+                t.access_scope = "row"
+        if "access_scope" in body.model_fields_set:
+            scope = (body.access_scope or "").strip() or "unset"
+            if scope not in ACCESS_SCOPES:
+                raise HTTPException(status_code=422, detail=f"数据范围取值非法: {scope}")
+            if scope == "row" and not t.dept_column:
+                raise HTTPException(status_code=422, detail="数据范围为「按部门裁剪」时必须指定部门列")
+            t.access_scope = scope
         comment_changed = False
         if body.comment is not None and body.comment.strip() != (t.comment or ""):
             t.comment = body.comment.strip()
@@ -156,7 +170,7 @@ def update_table(name: str, body: TableUpdate):
         session.commit()
         if comment_changed:
             meta_sync.refresh_vectors(t)
-        return {"ok": True, "dept_column": t.dept_column, "comment": t.comment}
+        return {"ok": True, "dept_column": t.dept_column, "access_scope": t.access_scope, "comment": t.comment}
     finally:
         session.close()
 

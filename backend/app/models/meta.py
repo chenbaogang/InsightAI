@@ -1,9 +1,12 @@
 from datetime import datetime
+import logging
 
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 from app.config import get_settings
+
+logger = logging.getLogger("insightai.meta")
 
 
 class Base(DeclarativeBase):
@@ -18,6 +21,7 @@ class MetaTable(Base):
     comment: Mapped[str] = mapped_column(Text, default="")
     domain: Mapped[str] = mapped_column(String(64), default="trade")
     dept_column: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    access_scope: Mapped[str] = mapped_column(String(16), default="unset")
 
     columns: Mapped[list["MetaColumn"]] = relationship(back_populates="table", cascade="all, delete-orphan")
 
@@ -117,11 +121,34 @@ def ensure_meta_columns() -> None:
     from sqlalchemy import inspect, text
 
     engine = get_engine()
-    existing = {c["name"] for c in inspect(engine).get_columns("meta_column")}
-    if "code_dict_id" in existing:
+    insp = inspect(engine)
+
+    def cols_of(table: str) -> set[str]:
+        try:
+            return {c["name"] for c in insp.get_columns(table)}
+        except Exception:
+            return set()
+
+    stmts: list[str] = []
+    meta_column_cols = cols_of("meta_column")
+    if meta_column_cols and "code_dict_id" not in meta_column_cols:
+        stmts.append("ALTER TABLE meta_column ADD COLUMN code_dict_id INTEGER REFERENCES code_dict(id)")
+    meta_table_cols = cols_of("meta_table")
+    added_scope = False
+    if meta_table_cols and "access_scope" not in meta_table_cols:
+        stmts.append(
+            "ALTER TABLE meta_table ADD COLUMN access_scope VARCHAR(16) NOT NULL DEFAULT 'unset'"
+        )
+        # 存量回填：已配部门列的表视为按部门裁剪，其余保持 unset（普通用户不可查询）
+        stmts.append("UPDATE meta_table SET access_scope = 'row' WHERE dept_column IS NOT NULL")
+        added_scope = True
+    if not stmts:
         return
     with engine.begin() as conn:
-        conn.execute(text("ALTER TABLE meta_column ADD COLUMN code_dict_id INTEGER REFERENCES code_dict(id)"))
+        for stmt in stmts:
+            conn.execute(text(stmt))
+    if added_scope:
+        logger.warning("已补列 meta_table.access_scope，并把已配部门列的表回填为 row；未配部门列的表为 unset（普通用户不可查询）")
 
 
 def new_session():

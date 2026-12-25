@@ -132,14 +132,15 @@ class UserCtx:
         return self.data_values or self.dept
 
 
-def _dept_map() -> dict[str, str]:
+def _table_policy() -> dict[str, tuple[str, str | None]]:
+    """表名 → (数据范围, 部门列)。数据范围取自 meta_table.access_scope，未配置按 unset 处理（拒绝）。"""
     from app.models.meta import MetaTable
 
     session = new_session()
     try:
         return {
-            t.name.lower(): t.dept_column
-            for t in session.query(MetaTable).filter(MetaTable.dept_column.isnot(None)).all()
+            t.name.lower(): (t.access_scope or "unset", t.dept_column or None)
+            for t in session.query(MetaTable).all()
         }
     finally:
         session.close()
@@ -178,7 +179,7 @@ class GraphState(TypedDict, total=False):
     result: dict
     rewritten: str
     messages: list
-    dept_map: dict
+    policy: dict
     sql: str
     guarded: str
     data: dict
@@ -209,7 +210,7 @@ def _n_retrieve(state: GraphState) -> dict:
         state["rewritten"], links, s.datasource_dialect, None if user.admin else user.dept,
         metrics=metrics_for_tables([t.name for t in links.tables]),
     )
-    return {"messages": messages, "dept_map": _dept_map(), "route": "next"}
+    return {"messages": messages, "policy": _table_policy(), "route": "next"}
 
 
 async def _n_generate(state: GraphState) -> dict:
@@ -235,7 +236,7 @@ def _n_guard(state: GraphState) -> dict:
         guarded = guard(
             state["sql"],
             dialect=s.datasource_dialect,
-            dept_map=state["dept_map"],
+            policy=state["policy"],
             dept_value=None if user.admin else user.dept_filter,
             row_limit=s.query_row_limit,
             admin=user.admin,

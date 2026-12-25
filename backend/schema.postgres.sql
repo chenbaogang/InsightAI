@@ -4,6 +4,7 @@ CREATE TABLE meta_table (
   comment TEXT NOT NULL DEFAULT '',
   domain VARCHAR(64) NOT NULL DEFAULT 'trade',
   dept_column VARCHAR(128),
+  access_scope VARCHAR(16) NOT NULL DEFAULT 'unset',
   CONSTRAINT uk_meta_table_name UNIQUE (name)
 );
 COMMENT ON TABLE meta_table IS '语义层：允许提问的业务表清单';
@@ -11,7 +12,8 @@ COMMENT ON COLUMN meta_table.id IS '主键';
 COMMENT ON COLUMN meta_table.name IS '业务表名';
 COMMENT ON COLUMN meta_table.comment IS '表中文说明，直接进 SQL 生成提示词';
 COMMENT ON COLUMN meta_table.domain IS '主题域标签；当前只在管理页展示，未参与召回过滤';
-COMMENT ON COLUMN meta_table.dept_column IS '行级权限列名；NULL=该表不裁剪；与 department.data_values 组合成 IN 条件';
+COMMENT ON COLUMN meta_table.dept_column IS '部门列名；仅在 access_scope=row 时参与行级过滤；取值须与 department.data_values 同码';
+COMMENT ON COLUMN meta_table.access_scope IS '数据范围：row=按部门列裁剪；global=公共可读不裁剪；admin_only=仅管理员；unset=未配置，普通用户不可查询（默认，fail-closed）';;
 
 CREATE TABLE code_dict (
   id SERIAL PRIMARY KEY,
